@@ -2,6 +2,11 @@
 // Texto livre só é entregue dentro da janela de 24h desde a última mensagem da pessoa;
 // fora dela, a Meta exige um modelo (template) aprovado.
 
+const { isUserId } = require('./util');
+
+// Com telefone, a Meta espera "to"; com o ID de usuário (telefone escondido), "recipient".
+const address = id => (isUserId(id) ? { recipient: id } : { to: id });
+
 function createSender(config, fetchImpl = globalThis.fetch) {
   async function post(payload) {
     if (!config.token || !config.phoneNumberId) {
@@ -29,7 +34,7 @@ function createSender(config, fetchImpl = globalThis.fetch) {
 
   return {
     sendText(to, text) {
-      return post({ to, type: 'text', text: { body: String(text), preview_url: true } });
+      return post({ ...address(to), type: 'text', text: { body: String(text), preview_url: true } });
     },
     // params: variáveis do corpo, na ordem ({{1}}, {{2}}…). language: ex. pt_BR.
     sendTemplate(to, name, language = 'pt_BR', params = []) {
@@ -37,7 +42,7 @@ function createSender(config, fetchImpl = globalThis.fetch) {
       if (params.length) {
         template.components = [{ type: 'body', parameters: params.map(p => ({ type: 'text', text: String(p) })) }];
       }
-      return post({ to, type: 'template', template });
+      return post({ ...address(to), type: 'template', template });
     }
   };
 }

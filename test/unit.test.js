@@ -54,3 +54,20 @@ test('sender monta o pedido da Graph API e traduz o erro da Meta', async () => {
   const sem = await createSender({ token: '', phoneNumberId: '' }).sendText('1', 'x');
   assert.strictEqual(sem.ok, false);
 });
+
+test('envio: telefone vai em "to"; ID de usuário vai em "recipient"', async () => {
+  const { createSender } = require('../src/whatsapp');
+  const bodies = [];
+  const s = createSender({ token: 't', phoneNumberId: '1', graphVersion: 'v23.0' },
+    async (u, i) => { bodies.push(JSON.parse(i.body)); return { ok: true, json: async () => ({ messages: [{ id: 'x' }] }) }; });
+  await s.sendText('5517999990001', 'oi');
+  await s.sendText('BR.1349', 'oi');
+  assert.strictEqual(bodies[0].to, '5517999990001');
+  assert.ok(!('recipient' in bodies[0]));
+  assert.strictEqual(bodies[1].recipient, 'BR.1349');
+  assert.ok(!('to' in bodies[1]));
+});
+
+test('máscara do ID de usuário não mostra o ID inteiro', () => {
+  assert.strictEqual(require('../src/util').maskPhone('BR.13491208'), 'BR.***08');
+});

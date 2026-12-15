@@ -245,3 +245,60 @@ test('repasse fora do ar não impede a resposta nem derruba nada', async () => {
   } finally { await s.close(); }
 });
 
+
+// Mensagem de quem usa nome de usuário: sem "from" e sem "wa_id" (formato do exemplo da Meta).
+const UID = 'BR.13491208655302741918';
+function userEvent(id, text, phone) {
+  return { entry: [{ changes: [{ value: {
+    contacts: [{ profile: { name: 'Maria', username: '@maria' }, user_id: UID, ...(phone && { wa_id: phone }) }],
+    messages: [{ id, from_user_id: UID, timestamp: '1797000000', type: 'text', text: { body: text }, ...(phone && { from: phone }) }]
+  } }] }] };
+}
+const apiSend = (s, body) => fetch(`${s.base}/api/send`, {
+  method: 'POST', headers: { Authorization: 'Bearer chave', 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+});
+
+test('mensagem sem telefone é gravada, respondida e repassada pelo ID de usuário', async () => {
+  const s = await setup({ FORWARD_URL: 'http://destino.test/x' });
+  try {
+    await postEvent(s.base, userEvent('u1', 'oi')); await s.done();
+    assert.strictEqual(s.store._data.inbound.length, 1);
+    assert.strictEqual(s.sender.sent[0].to, UID);
+    const ev = JSON.parse(s.forwarded[0].init.body);
+    assert.strictEqual(ev.phone, null);
+    assert.strictEqual(ev.userId, UID);
+    assert.strictEqual(ev.name, 'Maria');
+  } finally { await s.close(); }
+});
+
+test('SAIR sem telefone vale também quando o telefone aparece depois', async () => {
+  const s = await setup();
+  try {
+    await postEvent(s.base, userEvent('u1', 'SAIR')); await s.done();
+    assert.strictEqual((await apiSend(s, { to: UID, text: 'x' })).status, 409);
+    await postEvent(s.base, userEvent('u2', 'bom dia', '5517999990001')); await s.done();
+    assert.strictEqual((await apiSend(s, { to: '5517999990001', text: 'x' })).status, 409);
+    assert.strictEqual((await apiSend(s, { to: UID, text: 'x' })).status, 409);
+    assert.strictEqual(s.store._data.contacts.size, 1);
+    assert.strictEqual(s.sender.sent.length, 1); // só a confirmação do SAIR
+  } finally { await s.close(); }
+});
+
+test('SAIR sem telefone atinge a ficha do telefone já conhecido', async () => {
+  const s = await setup();
+  try {
+    await postEvent(s.base, userEvent('u1', 'oi', '5517999990001')); await s.done();
+    await postEvent(s.base, userEvent('u2', 'SAIR')); await s.done();
+    assert.strictEqual((await apiSend(s, { to: '5517999990001', text: 'x' })).status, 409);
+    assert.strictEqual(s.sender.sent[1].to, '5517999990001');
+  } finally { await s.close(); }
+});
+
+test('mensagem sem telefone e sem ID é avisada no log, não some em silêncio', async () => {
+  const s = await setup();
+  try {
+    await postEvent(s.base, { entry: [{ changes: [{ value: { messages: [{ id: 'z', type: 'text', text: { body: 'SAIR' } }] } }] }] });
+    await s.done();
+    assert.strictEqual(s.logs.length, 1);
+  } finally { await s.close(); }
+});

@@ -39,11 +39,28 @@ test('PostgreSQL: mesmo comportamento do armazenamento em memória', { skip: !ur
     assert.strictEqual(await s.recordStatus({ waMessageId: 'desconhecido', status: 'read' }), false);
     await s.insertOutbound({ waMessageId: null, phone: '5517999990001', kind: 'text', status: 'failed', error: 'sem token' });
 
+    // Pessoa sem telefone: SAIR no ID de usuário passa para a ficha do telefone quando ele aparece.
+    const uid = 'BR.1349';
+    assert.strictEqual(await s.identify(null, uid), uid);
+    await s.insertInbound({ waMessageId: 'u1', phone: uid, name: 'Ana', type: 'text', text: 'SAIR', receivedAt: new Date('2020-01-01') });
+    await s.setOptOut(uid, true);
+    await s.insertOutbound({ waMessageId: 'uo1', phone: uid, kind: 'opt_out', status: 'accepted' });
+    assert.strictEqual(await s.identify('5517999990002', uid), '5517999990002');
+    assert.strictEqual((await s.getContact('5517999990002')).opted_out, true);
+    assert.strictEqual(await s.getContact(uid), null);
+    assert.strictEqual(await s.findKey(uid), '5517999990002');
+    assert.strictEqual(await s.identify(null, uid), '5517999990002');
+    // Preferência mais nova não é desfeita por repetição.
+    await s.setOptOut('5517999990002', false);
+    await s.identify('5517999990002', uid);
+    assert.strictEqual((await s.getContact('5517999990002')).opted_out, false);
+    assert.strictEqual((await s.listInbound({ since: null, limit: 10 })).find(m => m.wa_message_id === 'u1').phone, '5517999990002');
+
     const inb = await s.listInbound({ since: null, limit: 10 });
-    assert.strictEqual(inb.length, 1);
-    assert.strictEqual(inb[0].action, 'auto_reply');
+    assert.strictEqual(inb.length, 2);
+    assert.strictEqual(inb.find(m => m.wa_message_id === 'm1').action, 'auto_reply');
     const out = await s.listOutbound({ since: null, limit: 10 });
-    assert.strictEqual(out.length, 2);
+    assert.strictEqual(out.length, 3);
     assert.strictEqual(out.find(o => o.wa_message_id === 'out1').status, 'failed');
   } finally {
     await s.close();

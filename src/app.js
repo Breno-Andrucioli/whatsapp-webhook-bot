@@ -1,7 +1,7 @@
 // Rotas HTTP. createApp recebe as dependências prontas (facilita os testes).
 const express = require('express');
 const { createHandler } = require('./handler');
-const { safeEqual, onlyDigits, hmacSha256, maskPhone } = require('./util');
+const { safeEqual, isUserId, contactId, hmacSha256, maskPhone } = require('./util');
 
 function createApp({ config, store, sender, fetchImpl, log = console }) {
   const app = express();
@@ -66,10 +66,11 @@ function createApp({ config, store, sender, fetchImpl, log = console }) {
   // Quem pediu SAIR não recebe, a menos que force=true (ex.: código de acesso, que a pessoa pediu).
   api.post('/send', async (req, res) => {
     const { to, text, template, force } = req.body || {};
-    const phone = onlyDigits(to);
-    if (phone.length < 8 || phone.length > 15) return res.status(400).json({ erro: 'to: telefone com DDI, só números (ex.: 5511999998888)' });
+    const id = contactId(to);
+    if (!isUserId(id) && (id.length < 8 || id.length > 15)) return res.status(400).json({ erro: 'to: telefone com DDI, só números (ex.: 5511999998888), ou o ID de usuário (ex.: BR.1234…)' });
     if (!text && !(template && template.name)) return res.status(400).json({ erro: 'informe text ou template.name' });
     if (template && template.params !== undefined && !Array.isArray(template.params)) return res.status(400).json({ erro: 'template.params deve ser uma lista' });
+    const phone = await store.findKey(id);
     const contact = await store.getContact(phone);
     if (contact && contact.opted_out && force !== true) return res.status(409).json({ erro: 'contato pediu para não receber (SAIR)' });
 
@@ -92,11 +93,11 @@ function createApp({ config, store, sender, fetchImpl, log = console }) {
   api.get('/messages', async (req, res) => res.json(await store.listInbound(listArgs(req))));
   api.get('/sent', async (req, res) => res.json(await store.listOutbound(listArgs(req))));
   api.get('/contacts/:phone', async (req, res) => {
-    const c = await store.getContact(onlyDigits(req.params.phone));
+    const c = await store.getContact(await store.findKey(contactId(req.params.phone)));
     return c ? res.json(c) : res.status(404).json({ erro: 'contato não encontrado' });
   });
-  api.post('/contacts/:phone/opt-out', async (req, res) => { await store.setOptOut(onlyDigits(req.params.phone), true); res.json({ ok: true }); });
-  api.post('/contacts/:phone/opt-in', async (req, res) => { await store.setOptOut(onlyDigits(req.params.phone), false); res.json({ ok: true }); });
+  api.post('/contacts/:phone/opt-out', async (req, res) => { await store.setOptOut(await store.findKey(contactId(req.params.phone)), true); res.json({ ok: true }); });
+  api.post('/contacts/:phone/opt-in', async (req, res) => { await store.setOptOut(await store.findKey(contactId(req.params.phone)), false); res.json({ ok: true }); });
 
   app.use('/api', api);
 

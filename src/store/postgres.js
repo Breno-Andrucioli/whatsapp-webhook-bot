@@ -1,6 +1,7 @@
 // Armazenamento em PostgreSQL. As tabelas são criadas na partida (CREATE IF NOT EXISTS), sem passo manual.
 const { Pool } = require('pg');
 
+// wa_contacts.phone é a chave do contato: o telefone ou, se a pessoa o esconde, o ID de usuário da Meta.
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS wa_contacts (
   phone              TEXT PRIMARY KEY,
@@ -11,6 +12,8 @@ CREATE TABLE IF NOT EXISTS wa_contacts (
   created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS user_id TEXT;
+CREATE INDEX IF NOT EXISTS wa_contacts_user_id ON wa_contacts (user_id);
 CREATE TABLE IF NOT EXISTS wa_inbound (
   id            BIGSERIAL PRIMARY KEY,
   wa_message_id TEXT UNIQUE,
@@ -49,6 +52,45 @@ function createPostgresStore(databaseUrl) {
     async ping() { await pool.query('SELECT 1'); },
     async close() { await pool.end(); },
 
+    // Chave do contato a partir do que a API recebeu: ID de usuário já ligado a um telefone vira o telefone.
+    async findKey(id) {
+      const r = await pool.query(
+        `SELECT phone FROM wa_contacts WHERE user_id = $1 AND phone <> $1 ORDER BY updated_at DESC LIMIT 1`, [id]);
+      return r.rows[0] ? r.rows[0].phone : id;
+    },
+
+    // Descobre quem mandou a mensagem. A mesma pessoa pode chegar ora com telefone, ora só com o ID:
+    // quando os dois vêm juntos, as duas fichas viram uma (o SAIR mais recente vale para ambas).
+    async identify(phone, userId) {
+      if (!phone) return this.findKey(userId);
+      if (!userId) return phone;
+      const db = await pool.connect();
+      try {
+        await db.query('BEGIN');
+        await db.query(
+          `INSERT INTO wa_contacts (phone, user_id) VALUES ($1, $2)
+           ON CONFLICT (phone) DO UPDATE SET user_id = EXCLUDED.user_id, updated_at = NOW()`, [phone, userId]);
+        const old = await db.query(
+          `DELETE FROM wa_contacts WHERE phone = $1 RETURNING opted_out, opted_changed_at, last_auto_reply_at`, [userId]);
+        if (old.rowCount) {
+          const o = old.rows[0];
+          await db.query(
+            `UPDATE wa_contacts SET
+               opted_out = CASE WHEN $3::timestamptz > COALESCE(opted_changed_at, '-infinity') THEN $2 ELSE opted_out END,
+               opted_changed_at = GREATEST(opted_changed_at, $3::timestamptz),
+               last_auto_reply_at = GREATEST(last_auto_reply_at, $4::timestamptz)
+             WHERE phone = $1`, [phone, o.opted_out, o.opted_changed_at, o.last_auto_reply_at]);
+          await db.query(`UPDATE wa_inbound SET phone = $1 WHERE phone = $2`, [phone, userId]);
+          await db.query(`UPDATE wa_outbound SET phone = $1 WHERE phone = $2`, [phone, userId]);
+        }
+        await db.query('COMMIT');
+      } catch (err) {
+        await db.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally { db.release(); }
+      return phone;
+    },
+
     // Grava a mensagem uma vez só (a Meta reenvia eventos). isNew=false para reenvio.
     async insertInbound({ waMessageId, phone, name, type, text, receivedAt }) {
       await pool.query(
@@ -74,7 +116,7 @@ function createPostgresStore(databaseUrl) {
     },
 
     async getContact(phone) {
-      const r = await pool.query(`SELECT phone, name, opted_out, opted_changed_at, last_auto_reply_at, created_at FROM wa_contacts WHERE phone = $1`, [phone]);
+      const r = await pool.query(`SELECT phone, user_id, name, opted_out, opted_changed_at, last_auto_reply_at, created_at FROM wa_contacts WHERE phone = $1`, [phone]);
       return r.rows[0] || null;
     },
 

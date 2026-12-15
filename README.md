@@ -15,6 +15,8 @@ responde sozinho e deixa você enviar mensagens por uma API simples. Feito para 
   confirmação. Vale a mensagem inteira: "vou sair da loja agora" não tira ninguém da lista.
 - **API de envio.** Manda texto ou modelo aprovado (template). Quem pediu para sair é bloqueado, salvo quando
   você força.
+- **Funciona com nome de usuário do WhatsApp.** Quem esconde o telefone chega só com um ID da Meta. O robô
+  recebe, responde e respeita o SAIR do mesmo jeito.
 - **Status de entrega.** Registra enviado, entregue, lido e falhou. Na falha, o **motivo da Meta** vai para o
   log (`❌ mensagem NÃO entregue … código 131049: …`).
 - **Repasse.** Opcional: cada mensagem e cada status é encaminhado para o seu sistema, assinado.
@@ -60,9 +62,11 @@ Você precisa de um **app do tipo Empresa** com o produto **WhatsApp** e um núm
         -H "Authorization: Bearer SEU_WA_TOKEN"
    ```
 
-   Para conferir, faça o mesmo pedido com `GET`: o seu app tem de aparecer na lista.
+   Para conferir, faça o mesmo pedido com `GET`: o seu app tem de aparecer na lista. Não se guie pela tela
+   "Verifique webhooks de teste" da Meta: ela mostra a mensagem mesmo quando o robô não a recebe.
 6. **Publicar:** coloque o app em modo **Publicado**, com política de privacidade preenchida. Em modo de
-   desenvolvimento, só números de teste recebem.
+   desenvolvimento, a Meta
+   limita o envio a destinatários cadastrados. Dá para testar assim, com o número de teste gratuito dela.
 
 **Teste:** mande "oi" para o número. A mensagem aparece em `GET /api/messages`, e o log mostra
 `💬 WhatsApp: mensagem de 5511*******77`.
@@ -70,7 +74,7 @@ Você precisa de um **app do tipo Empresa** com o produto **WhatsApp** e um núm
 ## 3. Usar a API
 
 Toda chamada leva o cabeçalho `Authorization: Bearer SUA_API_KEY`. Telefones vão com DDI, só números
-(`5511999998888`).
+(`5511999998888`). Onde vai um telefone, também vale o ID de usuário (`BR.1234…`).
 
 ### Enviar texto
 
@@ -114,13 +118,15 @@ Texto livre **só é entregue dentro de 24h** desde a última mensagem da pessoa
 Com `FORWARD_URL`, cada evento é enviado por `POST` em JSON:
 
 ```json
-{ "event": "message", "waMessageId": "wamid…", "phone": "5511999998888", "name": "Maria",
+{ "event": "message", "waMessageId": "wamid…", "phone": "5511999998888", "userId": "BR.1234…", "name": "Maria",
   "type": "text", "text": "Olá", "receivedAt": "2026-12-14T15:00:00.000Z", "action": "auto_reply" }
 ```
 
 ```json
-{ "event": "status", "waMessageId": "wamid…", "phone": "5511999998888", "status": "failed", "error": "código 131049: …" }
+{ "event": "status", "waMessageId": "wamid…", "phone": "5511999998888", "userId": null, "status": "failed", "error": "código 131049: …" }
 ```
+
+`phone` vem `null` quando a pessoa esconde o telefone; nesse caso, use o `userId`.
 
 `action` vale `opt_out`, `opt_in`, `auto_reply` ou `null`.
 
@@ -137,6 +143,9 @@ Se o seu sistema estiver fora do ar, o robô registra o erro no log e segue norm
 
 - **Brasil e o nono dígito:** em alguns números, a Meta informa o remetente **sem o 9** (ex.: `55119…` vira
   `5511…`). O robô guarda exatamente como a Meta mandou.
+- **Sem telefone:** em `/api/messages` e `/api/sent`, o campo `phone` traz o ID de usuário enquanto o telefone
+  não é conhecido. Quando a Meta informa os dois, o robô junta as fichas e passa a usar o telefone. Modelos de
+  autenticação (código de acesso) exigem o telefone.
 - **Modelos:** mensagens que a empresa inicia precisam de modelo aprovado e são cobradas pela Meta, por
   categoria (Utilidade, Marketing, Autenticação). Respostas dentro da janela de 24h são gratuitas.
 - **Sem `WA_APP_SECRET` em produção, todo evento é recusado.** Sem a assinatura, qualquer pessoa poderia

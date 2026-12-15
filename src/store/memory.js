@@ -10,7 +10,7 @@ function createMemoryStore(now = () => new Date()) {
 
   const contact = phone => {
     if (!contacts.has(phone)) {
-      contacts.set(phone, { phone, name: null, opted_out: false, opted_changed_at: null, last_auto_reply_at: null, created_at: now() });
+      contacts.set(phone, { phone, user_id: null, name: null, opted_out: false, opted_changed_at: null, last_auto_reply_at: null, created_at: now() });
     }
     return contacts.get(phone);
   };
@@ -20,6 +20,29 @@ function createMemoryStore(now = () => new Date()) {
     async init() {},
     async ping() {},
     async close() {},
+
+    async findKey(id) {
+      const c = [...contacts.values()].reverse().find(x => x.user_id === id && x.phone !== id);
+      return c ? c.phone : id;
+    },
+
+    async identify(phone, userId) {
+      if (!phone) return this.findKey(userId);
+      if (!userId) return phone;
+      const c = contact(phone);
+      c.user_id = userId;
+      const old = contacts.get(userId);
+      if (old) {
+        contacts.delete(userId);
+        if (old.opted_changed_at && (!c.opted_changed_at || old.opted_changed_at > c.opted_changed_at)) {
+          c.opted_out = old.opted_out;
+          c.opted_changed_at = old.opted_changed_at;
+        }
+        if (old.last_auto_reply_at > c.last_auto_reply_at) c.last_auto_reply_at = old.last_auto_reply_at;
+        for (const m of [...inbound, ...outbound]) if (m.phone === userId) m.phone = phone;
+      }
+      return phone;
+    },
 
     async insertInbound({ waMessageId, phone, name, type, text, receivedAt }) {
       const c = contact(phone);

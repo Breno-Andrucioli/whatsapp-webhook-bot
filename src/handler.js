@@ -1,6 +1,6 @@
 // Processa um evento do webhook da Meta: mensagens recebidas e status de entrega.
 const { keywordAction } = require('./keywords');
-const { onlyDigits, maskPhone, hmacSha256 } = require('./util');
+const { onlyDigits, isUserId, maskPhone, hmacSha256 } = require('./util');
 
 // Tipos que não merecem resposta automática (reação, aviso do sistema, etc.).
 const NO_REPLY_TYPES = new Set(['reaction', 'system', 'unsupported', 'ephemeral', 'request_welcome']);
@@ -37,9 +37,13 @@ function createHandler({ config, store, sender, fetchImpl = globalThis.fetch, lo
   }
 
   async function handleMessage(m, contacts) {
-    const phone = onlyDigits(m.from);
-    if (!phone) return;
-    const profile = contacts.find(c => c.wa_id === m.from) || contacts[0] || {};
+    // Quem usa nome de usuário no WhatsApp pode chegar sem telefone, só com from_user_id.
+    const userId = isUserId(m.from_user_id) ? m.from_user_id : null;
+    const from = onlyDigits(m.from);
+    if (!from && !userId) { log.error('WhatsApp: mensagem sem telefone e sem ID de usuário — ignorada.'); return; }
+    // Telefone se for conhecido (mesmo que não tenha vindo agora); senão, o ID de usuário.
+    const phone = await store.identify(from || null, userId);
+    const profile = contacts.find(c => (from && c.wa_id === m.from) || (userId && c.user_id === userId)) || contacts[0] || {};
     const name = (profile.profile && profile.profile.name) || null;
     const text = messageText(m);
     const receivedAt = m.timestamp ? new Date(parseInt(m.timestamp, 10) * 1000) : new Date();
@@ -67,20 +71,22 @@ function createHandler({ config, store, sender, fetchImpl = globalThis.fetch, lo
     if (action) await store.setAction(saved.id, action);
 
     await forward({
-      event: 'message', waMessageId: m.id || null, phone, name, type, text,
+      event: 'message', waMessageId: m.id || null, phone: isUserId(phone) ? null : phone, userId, name, type, text,
       receivedAt: receivedAt.toISOString(), action: action || null
     });
   }
 
   async function handleStatus(s) {
+    const phone = onlyDigits(s.recipient_id) || null;
+    const userId = isUserId(s.recipient_user_id) ? s.recipient_user_id : null;
     const errors = (s.errors || []).map(e =>
       `código ${e.code}: ${e.title || e.message || '?'}` + (e.error_data && e.error_data.details ? ` (${e.error_data.details})` : '')
     ).join('; ');
     await store.recordStatus({ waMessageId: s.id, status: s.status, error: errors || null });
     if (s.status === 'failed') {
-      log.error(`❌ WhatsApp: mensagem NÃO entregue para ${maskPhone(s.recipient_id)} — ${errors || 'sem detalhe'}`);
+      log.error(`❌ WhatsApp: mensagem NÃO entregue para ${maskPhone(phone || userId)} — ${errors || 'sem detalhe'}`);
     }
-    await forward({ event: 'status', waMessageId: s.id, phone: onlyDigits(s.recipient_id), status: s.status, error: errors || null });
+    await forward({ event: 'status', waMessageId: s.id, phone, userId, status: s.status, error: errors || null });
   }
 
   // Um erro numa mensagem não impede as outras do mesmo evento.
