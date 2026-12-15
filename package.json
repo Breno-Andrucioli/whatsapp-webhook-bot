@@ -1,0 +1,18 @@
+{
+  "name": "whatsapp-webhook-bot",
+  "version": "1.0.0",
+  "description": "Robô de WhatsApp oficial (Cloud API da Meta): webhook verificado, caixa de entrada, resposta automática, SAIR/VOLTAR, API de envio e status de entrega.",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "express": "^5.1.0",
+    "pg": "^8.13.1"
+  }
+}
